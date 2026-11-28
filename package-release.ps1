@@ -11,7 +11,7 @@ if ($pluginVersion -ne $version) { throw 'Plugin and package versions do not mat
 $inputs = @('.gitignore', '.graphifyignore', '.agents', 'README.md', 'INSTALL.md', 'CHANGELOG.md', 'LICENSE',
   'package.json', 'pnpm-lock.yaml', 'build.mjs', 'server.mjs', 'changes.mjs', 'policy.mjs',
   'approval.mjs', 'actions.mjs', 'bridge.mjs', 'artifacts.mjs', 'bridge-policy.example.json', 'BRIDGE.md', 'OPERATIONS.md',
-  'edo.mjs', 'edo-drafts.mjs', 'edo-policy.example.json', 'EXTERNAL-EDO.md', 'AGENT-GUIDE.md', 'DAILY-WORK.md', 'TOKEN-USAGE.md', 'setup-edo-windows.ps1',
+  'edo.mjs', 'edo-drafts.mjs', 'edo-policy.example.json', 'EXTERNAL-EDO.md', 'AGENT-GUIDE.md', 'UPDATE-AGENT.md', 'DAILY-WORK.md', 'TOKEN-USAGE.md', 'setup-edo-windows.ps1',
   'setup-windows.ps1', 'package-release.ps1', 'write-policy.example.json', 'plugins', 'vendor', 'test')
 $files = @()
 foreach ($relative in $inputs) {
