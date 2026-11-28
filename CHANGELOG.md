@@ -1,3 +1,11 @@
+# 0.2.0-preview.4
+
+- Read defaults: 20 rows / 12 KB row budget; metadata-aware document/catalog summary projection when select is omitted. Explicit select restores required details.
+- Paginated targeted describe_entity; enum names first, members on request; nextSkip resumes after returned rows, including byte truncation.
+- Compact policy diagnostics (details:true for full permissions), MCP daily-work instructions and separate DAILY-WORK.md.
+- Approval previews, full XML review, confirmation, conflict checks and duplicate protection unchanged. No cache of live business records.
+- See TOKEN-USAGE.md for reproducible fixture measurements and limits; no claim of proportional subscription savings.
+
 # Изменения
 
 ## 0.2.0-preview.3 — 2026-11-26

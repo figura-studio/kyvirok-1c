@@ -18,8 +18,16 @@ import { makeBridge, edoProviders } from './bridge.mjs'
 import { makeArtifacts } from './artifacts.mjs'
 import { nativeActionNames } from './changes.mjs'
 
+function diagnosticView(status, details = false) {
+  if (details) return status
+  const { permissions, ...brief } = status
+  return { ...brief, connectionCount: Object.keys(permissions).length, permissionsOmitted: true }
+}
+
 export function buildServer(pool, policy, policyState, options = {}) {
-  const server = new McpServer({ name: 'kyvirok-1c', version: '0.2.0-preview.3' })
+  const server = new McpServer({ name: 'kyvirok-1c', version: '0.2.0-preview.4' }, {
+    instructions: 'Daily work: reuse known connection/entity names; query with filters and only needed select fields. Default 20 rows, document/catalog summary only. Pages are NOT complete reports: follow nextSkip with stable order and identical filters; use count/register_query for totals. Describe only needed fields; schema is cached. Run diagnostics/workflow/setup only at installation, configuration changes or relevant errors, not before each task. Read data is never cached. Show complete change/operation previews and obtain required human confirmation; never shorten approval details or retry unknown writes.',
+  })
   registerSchemaTools(server, pool, resolveLimits())
   registerDataTools(server, pool, resolveLimits())
   const reviews = makeReviews(pool, policy, policyState?.assertCurrent)
@@ -140,10 +148,12 @@ export function buildServer(pool, policy, policyState, options = {}) {
     { title: 'Печатная форма или отчёт из 1С / ЭДО' }, async (uri, { id }) => artifacts.read(id))
   server.registerTool('get_write_policy', {
     title: 'Проверить разрешения записи в 1С',
-    description: 'Show policy path, loaded state, allowed entities/operations/fields, and whether a restart is required. Does not read credentials or contact 1C.',
-    annotations: { readOnlyHint: true }, inputSchema: {},
-  }, async () => toolResult(async () => ({ summary: 'Правила записи текущего MCP-сервера.',
-    data: policyState ? policyState.diagnostics() : { permissions: policy, source: 'provided-in-memory' } })))
+    description: 'Local write-policy status; run on setup/permission errors, not before each task. details:true includes allowed entities/fields. Never returns credentials or contacts 1C.',
+    annotations: { readOnlyHint: true }, inputSchema: { details: z.boolean().optional() },
+  }, async ({ details = false }) => toolResult(async () => {
+    const status = policyState ? policyState.diagnostics() : { permissions: policy, source: 'provided-in-memory' }
+    return { summary: 'Правила записи текущего MCP-сервера.', data: diagnosticView(status, details) }
+  }))
   server.registerTool('preview_change', {
     title: 'Показать изменения в 1С',
     description: 'Prepare creation or editing of one catalog item or draft document. Discover fields with describe_entity. A table field replaces ALL its rows. Show the returned changes to the manager.',
@@ -169,8 +179,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   const bridgeState = loadBridgePolicy(dataDir)
   const edoState = loadEdoPolicy(dataDir)
   if (process.argv.includes('--diagnose')) {
-    console.log(JSON.stringify({ version: '0.2.0-preview.3', ...policyState.diagnostics(), bridge: bridgeState.diagnostics(),
-      externalEdo: edoState.diagnostics() }, null, 2))
+    const details = process.argv.includes('--details')
+    console.log(JSON.stringify({ version: '0.2.0-preview.4', ...diagnosticView(policyState.diagnostics(), details),
+      bridge: diagnosticView(bridgeState.diagnostics(), details),
+      externalEdo: diagnosticView(edoState.diagnostics(), details) }, null, 2))
   } else {
   class LocalSource extends FileConnectionSource {
     secretPath(name) {
