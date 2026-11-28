@@ -31,7 +31,8 @@ test('complete ZIP contains sources and policy example; its bundled MCP runs wit
     const prefix = `kyvirok-1c-${manifest.version}/`
     for (const path of ['write-policy.example.json','build.mjs','server.mjs','changes.mjs','policy.mjs',
       'approval.mjs','actions.mjs','bridge.mjs','artifacts.mjs','bridge-policy.example.json','BRIDGE.md','OPERATIONS.md',
-      'test/connector.test.mjs','test/distribution.test.mjs','vendor/mcp/src/internal.ts',
+      'test/connector.test.mjs','test/distribution.test.mjs','test/efficiency.test.mjs','vendor/mcp/src/internal.ts',
+      'vendor/mcp/src/tools/query-projection.ts','DAILY-WORK.md','TOKEN-USAGE.md',
       'plugins/kyvirok-1c/plugin.json','plugins/kyvirok-1c/server.mjs','.agents/plugins/marketplace.json']) {
       assert.ok(paths.includes(prefix+path), 'Missing '+path)
     }

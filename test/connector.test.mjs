@@ -67,7 +67,7 @@ test('stdio MCP → preview → manager → HTTP OData, including refusals and c
   const list = await client.listTools()
   assert.ok(list.tools.some(t => t.name === 'query'))
   assert.equal(list.tools.some(t => /^(post|delete|unpost)$/.test(t.name)), false)
-  const permissions = (await client.callTool({name:'get_write_policy',arguments:{}})).structuredContent
+  const permissions = (await client.callTool({name:'get_write_policy',arguments:{details:true}})).structuredContent
   assert.equal(permissions.path, rules)
   assert.equal(permissions.loaded, true)
   assert.equal(permissions.writeEnabled, true)
@@ -108,7 +108,7 @@ test('stdio MCP → preview → manager → HTTP OData, including refusals and c
   try {
     assert.equal((await reader.callTool({name:'preview_change',arguments:planArgs})).isError,true)
     assert.ok(!(await reader.callTool({name:'list_entities',arguments:{connection:'demo'}})).isError)
-    assert.equal((await reader.callTool({name:'get_write_policy',arguments:{}})).structuredContent.loaded,false)
+    assert.equal((await reader.callTool({name:'get_write_policy',arguments:{details:true}})).structuredContent.loaded,false)
   }
   finally { await reader.close() }
   // Even when writes are configured, a client without a human form fails closed.
@@ -122,7 +122,7 @@ test('stdio MCP → preview → manager → HTTP OData, including refusals and c
   assert.equal(writes.length,2)
   const old = await makeId()
   await writeFile(rules, '{}')
-  const changed = (await client.callTool({name:'get_write_policy',arguments:{}})).structuredContent
+  const changed = (await client.callTool({name:'get_write_policy',arguments:{details:true}})).structuredContent
   assert.equal(changed.restartRequired,true)
   assert.equal(changed.writeEnabled,false)
   const oldResult = await apply(old)
