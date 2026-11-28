@@ -16,6 +16,7 @@ import type { ReadPool } from '../connection-pool.js'
 import { clampTop, type Limits } from '../limits.js'
 import { capLongStrings, type FitResult, fitRows, stripNoise, toJsonSafe } from '../rows.js'
 import { toolResult } from './_result.js'
+import { queryProjection } from './query-projection.js'
 
 /** Register virtual tables, keyed by RegisterHelper method name. */
 const REGISTER_TABLES = [
@@ -100,7 +101,7 @@ export function registerDataTools(server: McpServer, pool: ReadPool, limits: Lim
     {
       title: 'Query data',
       description:
-        'Read-only OData query against an entity set ($filter, $select, $expand, $orderby, $top/$skip, optional count). Large results are truncated to a byte budget — use select to keep them small. With expand, also include the navigation property in select (e.g. "Партнер/Description") or the expanded data is dropped. To look up records by key use get_entity (once per id) — do NOT build long "Ref_Key eq … or …" filters; 1С rejects over-long URLs with HTTP 404 (keep any OR-batch ≤ ~10). For register balances/turnovers/totals use register_query, not raw "*_RecordType" rows.',
+        'Read one OData page; default 20 rows. Catalog/document queries without select return summary fields only; use explicit select for required fields or ["*"] for all. Filter by date/number/counterparty; use count for counts. Follow pagination.nextSkip with identical filters and stable orderBy; do not treat a page as a full report. Large results are truncated to a byte budget — use select to keep them small. With expand, also include the navigation property in select (e.g. "Партнер/Description") or the expanded data is dropped. To look up records by key use get_entity (once per id) — do NOT build long "Ref_Key eq … or …" filters; 1С rejects over-long URLs with HTTP 404 (keep any OR-batch ≤ ~10). For register balances/turnovers/totals use register_query, not raw "*_RecordType" rows.',
       inputSchema: {
         connection: z.string().describe('Connection name'),
         entitySet: z.string().describe('Entity set, e.g. Catalog_Валюты'),
@@ -109,7 +110,7 @@ export function registerDataTools(server: McpServer, pool: ReadPool, limits: Lim
           .array(z.string())
           .optional()
           .describe(
-            'Properties to return ("*" = all, "**" = all minus tabular parts). With expand, include the nav prop or "Nav/Field" too.',
+            'Fields to return; omitted = summary for catalogs/documents. ("*" = all, "**" = all minus tabular parts). With expand, include the nav prop or "Nav/Field" too.',
           ),
         expand: z.array(z.string()).optional().describe('Navigation properties to expand'),
         orderBy: z
@@ -129,12 +130,13 @@ export function registerDataTools(server: McpServer, pool: ReadPool, limits: Lim
     },
     async ({ connection, entitySet, filter, select, expand, orderBy, top, skip, count, compact }) =>
       toolResult(async () => {
-        const { client } = await pool.get(connection)
+        const { client, index } = await pool.get(connection)
+        const projection = queryProjection(index, entitySet, select, expand)
         const limit = clampTop(top, limits)
         const offset = skip ?? 0
         let q = applyQueryOptions(client.query<UntypedEntity>(entitySet), {
           filter,
-          select,
+          select: projection.fields,
           expand,
           orderBy,
           count,
@@ -157,6 +159,7 @@ export function registerDataTools(server: McpServer, pool: ReadPool, limits: Lim
             connection,
             entitySet,
             ...(result.count !== undefined ? { count: result.count } : {}),
+            projection: { mode: projection.mode, ...(projection.fields ? { fields: projection.fields } : {}) },
             pagination: {
               skip: offset,
               top: limit,
@@ -166,6 +169,9 @@ export function registerDataTools(server: McpServer, pool: ReadPool, limits: Lim
               // More rows exist if we dropped some for size, or — by count when
               // present, else by a full page — the server has a next page.
               hasMore: truncated || (result.count !== undefined ? offset + fetched < result.count : fetched === limit),
+              // Resume after RETURNED rows, never skip rows omitted by the byte budget.
+              nextSkip: (truncated || (result.count !== undefined ? offset + fetched < result.count : fetched === limit)) && rows.length > 0
+                ? offset + rows.length : null,
             },
             value: rows,
           },
@@ -317,6 +323,8 @@ export function registerDataTools(server: McpServer, pool: ReadPool, limits: Lim
               returned: rows.length,
               truncated,
               hasMore: truncated || totalCapped || offset + page.length < total,
+              nextSkip: rows.length > 0 && offset + rows.length < total ? offset + rows.length : null,
+              requiresNarrowing: totalCapped && offset + rows.length >= total,
             },
             rows,
           },

@@ -15,7 +15,7 @@ export interface Limits {
 }
 
 /** Built-in defaults; each is overridable via an `ONEC_MCP_*` env var (see {@link resolveLimits}). */
-export const DEFAULT_LIMITS: Limits = { defaultTop: 50, maxTop: 1000, maxBytes: 24_000, maxRegisterRows: 100_000 }
+export const DEFAULT_LIMITS: Limits = { defaultTop: 20, maxTop: 1000, maxBytes: 12_000, maxRegisterRows: 100_000 }
 
 function intEnv(raw: string | undefined, fallback: number, min: number): number {
   // Strict decimal only — reject hex ("0x10"), exponential ("1e9"), floats and

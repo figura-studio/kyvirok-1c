@@ -86,78 +86,66 @@ export function registerSchemaTools(server: McpServer, pool: ReadPool, limits: L
             returned: shown.length,
             truncated,
             hasMore: truncated || offset + page.length < matched.length,
+            nextSkip: offset + shown.length < matched.length && shown.length ? offset + shown.length : null,
             entities: shown,
           },
         }
       }),
   )
 
-  server.registerTool(
-    'describe_entity',
-    {
-      title: 'Describe entity',
-      description:
-        'Describe one entity: properties (name/type/nullable/maxLength), keys, navigation properties, value storages and kind. Accepts an entity-set name or an entity-type name.',
-      inputSchema: {
-        connection: z.string().describe('Connection name'),
-        entity: z.string().describe('Entity-set name (e.g. Catalog_Валюты) or entity-type name'),
-      },
+  server.registerTool('describe_entity', {
+    title: 'Describe entity',
+    description: 'Read cached metadata for ONE entity. Default: 20 entries (properties then navigation). Use fields or name to inspect only required fields; section to select properties/navigation. Continue with nextSkip and identical filters. Refresh metadata only after a configuration change. This is not a complete schema while hasMore is true.',
+    inputSchema: {
+      connection: z.string(), entity: z.string(),
+      fields: z.array(z.string()).min(1).optional().describe('Exact property/navigation names'),
+      name: z.string().optional().describe('Case-insensitive name substring'),
+      section: z.enum(['all', 'properties', 'navigation']).optional(),
+      top: z.number().int().min(1).optional(), skip: z.number().int().min(0).optional(),
     },
-    async ({ connection, entity }) =>
-      toolResult(async () => {
-        const { index, edmx } = await pool.get(connection)
-        const described = describeEntity(index, edmx, entity)
-        // A very wide entity's property/navigation arrays can exceed the byte
-        // budget; keep a prefix that fits (like the paged tools). Properties first,
-        // then navigation against whatever budget remains (no minimum floor, so the
-        // two together stay within maxBytes — aside from fitRows' guaranteed ≥1 row
-        // each, which for these tiny entries is negligible).
-        const propFit = fitRows(described.properties, limits.maxBytes)
-        const used = Buffer.byteLength(JSON.stringify(propFit.rows), 'utf8')
-        const navFit = fitRows(described.navigationProperties, Math.max(0, limits.maxBytes - used))
-        const truncated = propFit.truncated || navFit.truncated
-        return {
-          summary: `${described.entityType} (${described.kind ?? 'unknown kind'}): ${described.properties.length} properties, ${described.keys.length} key(s), ${described.navigationProperties.length} navigation property(ies)${truncated ? ' — output truncated to the byte budget; query specific fields with list_entities/query' : ''}.`,
-          data: {
-            connection,
-            ...described,
-            properties: propFit.rows,
-            navigationProperties: navFit.rows,
-            ...(truncated
-              ? {
-                  truncated: true,
-                  propertiesTotal: described.properties.length,
-                  navigationPropertiesTotal: described.navigationProperties.length,
-                }
-              : {}),
-          },
-        }
-      }),
-  )
+  }, async ({ connection, entity, fields, name, section = 'all', top, skip }) => toolResult(async () => {
+    const { index, edmx } = await pool.get(connection)
+    const described = describeEntity(index, edmx, entity)
+    const { properties, navigationProperties, valueStorages, ...identity } = described
+    const entries = [
+      ...(section === 'navigation' ? [] : properties.map(value => ({ section: 'properties', value }))),
+      ...(section === 'properties' ? [] : navigationProperties.map(value => ({ section: 'navigation', value }))),
+    ]
+    const matched = entries.filter(({ value }) => (!fields || fields.includes(value.name)) &&
+      (!name || value.name.toLowerCase().includes(name.toLowerCase())))
+    const offset = skip ?? 0, limit = clampTop(top, limits)
+    const { rows, truncated } = fitRows(matched.slice(offset, offset + limit), limits.maxBytes)
+    const shown = new Set(rows.map(row => row.value.name))
+    const hasMore = offset + rows.length < matched.length
+    return { summary: `${rows.length} of ${matched.length} matching metadata entries for ${entity}.`, data: {
+      connection, ...identity,
+      properties: rows.filter(row => row.section === 'properties').map(row => row.value),
+      navigationProperties: rows.filter(row => row.section === 'navigation').map(row => row.value),
+      valueStorages: valueStorages.filter(field => shown.has(field)),
+      propertiesTotal: properties.length, navigationPropertiesTotal: navigationProperties.length,
+      ...(fields ? { missingFields: fields.filter(field => !entries.some(row => row.value.name === field)) } : {}),
+      pagination: { skip: offset, top: limit, total: matched.length, returned: rows.length, truncated,
+        hasMore, nextSkip: hasMore && rows.length > 0 ? offset + rows.length : null },
+    } }
+  }))
 
-  server.registerTool(
-    'list_enums',
-    {
-      title: 'List enums',
-      description: 'List enumeration types and their members, optionally filtered by a name substring.',
-      inputSchema: {
-        connection: z.string().describe('Connection name'),
-        name: z.string().optional().describe('Case-insensitive substring matched against the enum name'),
-      },
-    },
-    async ({ connection, name }) =>
-      toolResult(async () => {
-        const entry = await pool.get(connection)
-        const needle = name?.toLowerCase()
-        const items = Object.entries(entry.index.enums ?? {})
-          .filter(([enumName]) => (needle === undefined ? true : enumName.toLowerCase().includes(needle)))
-          .map(([enumName, def]) => ({ name: enumName, underlyingType: def.underlyingType, members: def.members }))
-          .sort((a, b) => a.name.localeCompare(b.name))
-        const { rows: shown, truncated } = fitRows(items, limits.maxBytes)
-        return {
-          summary: `${items.length} enum(s)${truncated ? `; returning ${shown.length} (truncated to the byte budget — filter by name)` : ''}.`,
-          data: { connection, total: items.length, returned: shown.length, truncated, enums: shown },
-        }
-      }),
-  )
+  server.registerTool('list_enums', {
+    title: 'List enums',
+    description: 'Discover enum names with a name filter. Members omitted by default; request members:true for the selected enum. Paginated; follow nextSkip with the same filters.',
+    inputSchema: { connection: z.string(), name: z.string().optional(), members: z.boolean().optional(),
+      top: z.number().int().min(1).optional(), skip: z.number().int().min(0).optional() },
+  }, async ({ connection, name, members = false, top, skip }) => toolResult(async () => {
+    const { index } = await pool.get(connection)
+    const items = Object.entries(index.enums ?? {})
+      .filter(([key]) => !name || key.toLowerCase().includes(name.toLowerCase()))
+      .map(([key, def]) => ({ name: key, underlyingType: def.underlyingType,
+        memberCount: Object.keys(def.members).length, ...(members ? { members: def.members } : {}) }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const offset = skip ?? 0, limit = clampTop(top, limits)
+    const { rows, truncated } = fitRows(items.slice(offset, offset + limit), limits.maxBytes)
+    const hasMore = offset + rows.length < items.length
+    return { summary: `${rows.length} of ${items.length} enum(s); members ${members ? 'included' : 'omitted'}.`,
+      data: { connection, total: items.length, returned: rows.length, skip: offset, top: limit,
+        truncated, hasMore, nextSkip: hasMore && rows.length ? offset + rows.length : null, enums: rows } }
+  }))
 }
